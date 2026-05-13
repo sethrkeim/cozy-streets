@@ -191,80 +191,23 @@ function makeBuilding(stories, palette, opts = {}) {
 
   const H = fpH + wallH;
 
-  // Sidewalk geometry. Each side adds an "away from" vector to the inset:
-  //   SW sidewalk ⇒ shift NE   (+2, -1) * depth
-  //   SE sidewalk ⇒ shift NW   (-2, -1) * depth
-  //   NE sidewalk ⇒ shift SW   (-2, +1) * depth
-  //   NW sidewalk ⇒ shift SE   (+2, +1) * depth
-  // The resulting crescent (original ∩ NOT shifted) is the sidewalk band,
-  // which naturally covers all requested adjacent sides at once.
-  // Adjacent pairs (e.g. SW+SE = shift straight N) work cleanly; opposite
-  // pairs (SW+NE) cancel out — those aren't generated here, the world
-  // layer falls back to a single-side variant when it encounters them.
-  const SIDEWALK_DEPTH = 5;
-  const awayVecs = {
-    sw: [+2, -1],
-    se: [-2, -1],
-    ne: [-2, +1],
-    nw: [+2, +1],
-  };
-  let insetX = opts.insetX ?? 0;
-  let insetY = opts.insetY ?? 0;
-  const sidewalks =
-    opts.sidewalks ?? (opts.sidewalk ? [opts.sidewalk] : []);
-  if (insetX === 0 && insetY === 0) {
-    for (const s of sidewalks) {
-      const v = awayVecs[s];
-      if (!v) continue;
-      insetX += v[0] * SIDEWALK_DEPTH;
-      insetY += v[1] * SIDEWALK_DEPTH;
-    }
-  }
+  // Facade marks the walls that face an adjacent road. We can only paint
+  // facades on visible walls (SW/SE) — NE/NW are hidden behind the building.
+  // No inset, no sidewalks — building stays exactly inside its tile bounds.
+  const facade = opts.facade ?? {};
 
   const c = makeCanvas(W + PAD * 2, H + PAD * 2);
 
-  if (insetX !== 0 || insetY !== 0) {
-    drawSidewalkBand(
-      c,
-      PAD,
-      H - fpH + PAD,
-      W,
-      fpH,
-      insetX,
-      insetY,
-    );
-  }
-
   function px(x, y, color, a = 255) {
-    setPixel(
-      c,
-      x + insetX + PAD,
-      y + insetY + PAD,
-      color,
-      a,
-    );
+    setPixel(c, x + PAD, y + PAD, color, a);
   }
 
   function fillRoof(x, y, w, h, color) {
-    fillDiamond(
-      c,
-      x + insetX + PAD,
-      y + insetY + PAD,
-      w,
-      h,
-      color,
-    );
+    fillDiamond(c, x + PAD, y + PAD, w, h, color);
   }
 
   function strokeRoof(x, y, w, h, color) {
-    strokeDiamond(
-      c,
-      x + insetX + PAD,
-      y + insetY + PAD,
-      w,
-      h,
-      color,
-    );
+    strokeDiamond(c, x + PAD, y + PAD, w, h, color);
   }
 
   const ROOF = palette.roof;
@@ -276,6 +219,55 @@ function makeBuilding(stories, palette, opts = {}) {
 
   const OUTLINE =
     palette.outline ?? shade(WALL_SE, 0.5);
+
+  // Facade markers: an angled stripe + a row of small windows on the wall
+  // surface. Both work in "wall-surface coordinates" — z = height above the
+  // wall's base at column x — so they project at the wall's true iso slope
+  // (±0.5) instead of being horizontal stripes on the canvas.
+  //
+  // For SW wall: base edge runs (0, wallH+fpH/2-1) → (W/2, wallH+fpH-1).
+  //   y_base_sw(x) = wallH + fpH/2 - 1 + (x >> 1)
+  // For SE wall: base edge runs (W/2, wallH+fpH-1) → (W-1, wallH+fpH/2-1).
+  //   y_base_se(x) = wallH + fpH - 1 - ((x - W/2) >> 1)
+  const FACADE_COLOR = palette.facade ?? shade(WALL_SE, 0.5);
+  const WINDOW_COLOR = palette.window ?? shade(FACADE_COLOR, 0.55);
+
+  const Z_BAND_LO = Math.max(3, Math.floor(wallH * 0.22));
+  const Z_BAND_HI = Z_BAND_LO + Math.max(3, Math.floor(wallH * 0.15));
+
+  // Window grid in wall-surface coords: each window is a small parallelogram
+  // sitting above the band. Repeats every WIN_PITCH along the wall horizontal.
+  const Z_WIN_LO = Z_BAND_HI + 4;
+  const Z_WIN_HI = Z_WIN_LO + Math.max(3, Math.floor(wallH * 0.18));
+  const WIN_PITCH = 12;
+  const WIN_WIDTH = 5;
+
+  const yBaseSW = (x) => wallH + fpH / 2 - 1 + (x >> 1);
+  const yBaseSE = (x) => wallH + fpH - 1 - ((x - W / 2) >> 1);
+
+  const facadePixelSW = (x, y) => {
+    if (!facade.sw) return null;
+    const z = yBaseSW(x) - y;
+    if (z >= Z_BAND_LO && z <= Z_BAND_HI) return FACADE_COLOR;
+    if (z >= Z_WIN_LO && z <= Z_WIN_HI) {
+      const u = x % WIN_PITCH;
+      if (u >= 3 && u < 3 + WIN_WIDTH) return WINDOW_COLOR;
+    }
+    return null;
+  };
+
+  const facadePixelSE = (x, y) => {
+    if (!facade.se) return null;
+    const z = yBaseSE(x) - y;
+    if (z >= Z_BAND_LO && z <= Z_BAND_HI) return FACADE_COLOR;
+    if (z >= Z_WIN_LO && z <= Z_WIN_HI) {
+      // SE wall x runs from W/2..W-1; reset the modulus to that origin so
+      // windows mirror SW spacing.
+      const u = (x - W / 2) % WIN_PITCH;
+      if (u >= 3 && u < 3 + WIN_WIDTH) return WINDOW_COLOR;
+    }
+    return null;
+  };
 
   // ---------------------------------------------
   // SE WALL
@@ -300,11 +292,12 @@ function makeBuilding(stories, palette, opts = {}) {
 
     for (let x = left; x <= right; x++) {
       let col = WALL_SE;
-
-      if ((x + y) % 5 === 0) {
+      const overlay = facadePixelSE(x, y);
+      if (overlay) {
+        col = overlay;
+      } else if ((x + y) % 5 === 0) {
         col = shade(col, 0.9);
       }
-
       px(x, y, col);
     }
   }
@@ -331,11 +324,12 @@ function makeBuilding(stories, palette, opts = {}) {
 
     for (let x = left; x <= right; x++) {
       let col = WALL_SW;
-
-      if ((x + y) % 6 === 0) {
+      const overlay = facadePixelSW(x, y);
+      if (overlay) {
+        col = overlay;
+      } else if ((x + y) % 6 === 0) {
         col = shade(col, 0.86);
       }
-
       px(x, y, col);
     }
   }
@@ -437,19 +431,21 @@ const ASSETS = [
       wallSW: rgb(0xb09e8b),
       roof: rgb(0x7fb28b),
       outline: rgb(0x5c8f68),
+      facade: rgb(0x6b8c4a), // sage-green storefront band, complements the roof
     };
-    // Single sides + adjacent pairs. Opposite pairs (SW+NE, SE+NW) can't
-    // be expressed with pure translation, so they're omitted; the world
-    // falls back to single-side priority for those.
+    // Visible-wall facade variants only: SW, SE, and both. NE/NW road
+    // adjacency doesn't mark the visible faces — the building falls back to
+    // the base texture for those cases.
     const variants = [
-      ["sw"], ["se"], ["ne"], ["nw"],
-      ["se", "sw"], ["ne", "se"], ["ne", "nw"], ["nw", "sw"],
+      { sides: ["sw"], facade: { sw: true } },
+      { sides: ["se"], facade: { se: true } },
+      { sides: ["se", "sw"], facade: { se: true, sw: true } },
     ];
-    return variants.map((sidewalks) => {
-      const key = [...sidewalks].sort().join("_");
+    return variants.map((v) => {
+      const key = [...v.sides].sort().join("_");
       return {
         file: `apartment_${key}.png`,
-        build: () => makeBuilding(2, palette, { sidewalks }),
+        build: () => makeBuilding(2, palette, { facade: v.facade }),
       };
     });
   })(),

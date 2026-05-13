@@ -154,43 +154,47 @@ export class World {
     return !!placement?.loaded.def.isRoad;
   }
 
-  // Returns the highest-priority side that has an adjacent road, or null if
-  // none. Priority is set by ROAD_SIDE_PRIORITY (SW > SE > NE > NW).
-  private detectRoadSide(tx: number, ty: number, w: number, h: number): RoadSide | null {
-    const checks: Record<RoadSide, () => boolean> = {
-      // SW = cells south of the footprint (increasing ty in tile coords)
-      sw: () => {
-        for (let i = 0; i < w; i++) if (this.isRoadAt(tx + i, ty + h)) return true;
-        return false;
-      },
-      // SE = cells east of the footprint
-      se: () => {
-        for (let i = 0; i < h; i++) if (this.isRoadAt(tx + w, ty + i)) return true;
-        return false;
-      },
-      // NE = cells north of the footprint
-      ne: () => {
-        for (let i = 0; i < w; i++) if (this.isRoadAt(tx + i, ty - 1)) return true;
-        return false;
-      },
-      // NW = cells west of the footprint
-      nw: () => {
-        for (let i = 0; i < h; i++) if (this.isRoadAt(tx - 1, ty + i)) return true;
-        return false;
-      },
-    };
-    for (const side of ROAD_SIDE_PRIORITY) {
-      if (checks[side]()) return side;
+  // Returns every side of the footprint that has an adjacent road, in
+  // priority order. Empty array if none.
+  private detectRoadSides(tx: number, ty: number, w: number, h: number): RoadSide[] {
+    const found: RoadSide[] = [];
+    // SW = cells south of footprint
+    for (let i = 0; i < w; i++) {
+      if (this.isRoadAt(tx + i, ty + h)) { found.push("sw"); break; }
     }
-    return null;
+    // SE = cells east of footprint
+    for (let i = 0; i < h; i++) {
+      if (this.isRoadAt(tx + w, ty + i)) { found.push("se"); break; }
+    }
+    // NE = cells north of footprint
+    for (let i = 0; i < w; i++) {
+      if (this.isRoadAt(tx + i, ty - 1)) { found.push("ne"); break; }
+    }
+    // NW = cells west of footprint
+    for (let i = 0; i < h; i++) {
+      if (this.isRoadAt(tx - 1, ty + i)) { found.push("nw"); break; }
+    }
+    return found;
   }
 
   private textureFor(loaded: LoadedAsset, tx: number, ty: number): { texture: Texture } {
     const { def } = loaded;
     if (def.layer !== "structure") return { texture: loaded.texture };
-    const side = this.detectRoadSide(tx, ty, def.footprint.w, def.footprint.h);
-    const variant = side ? loaded.variantTextures[side] : undefined;
-    return { texture: variant ?? loaded.texture };
+    const sides = this.detectRoadSides(tx, ty, def.footprint.w, def.footprint.h);
+    // Facade markers only live on visible walls (SW, SE). NE/NW roads
+    // satisfy the placement rule but can't drive a visible variant.
+    const visible = sides.filter((s) => s === "sw" || s === "se");
+    if (visible.length === 0) return { texture: loaded.texture };
+    const key = [...visible].sort().join("_");
+    if (loaded.variantTextures[key]) return { texture: loaded.variantTextures[key] };
+    // Single-side fall back in priority order.
+    const visibleSet: Set<RoadSide> = new Set(visible);
+    for (const side of ROAD_SIDE_PRIORITY) {
+      if (visibleSet.has(side) && loaded.variantTextures[side]) {
+        return { texture: loaded.variantTextures[side] };
+      }
+    }
+    return { texture: loaded.texture };
   }
 
   private hasAdjacentRoad(tx: number, ty: number, w: number, h: number): boolean {

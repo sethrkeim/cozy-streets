@@ -1,0 +1,13 @@
+{
+	"folders": [
+		{
+			"name": "cozy-streets",
+			"path": "."
+		},
+		{
+			"name": "kenney_pico-8-city",
+			"path": "../../../Downloads/kenney_pico-8-city"
+		}
+	],
+	"settings": {}
+}

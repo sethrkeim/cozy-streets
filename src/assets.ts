@@ -1,12 +1,14 @@
 import { Texture } from "pixi.js";
-import { MANIFEST, type AssetDef, type RoadSide } from "./manifest";
+import { MANIFEST, type AssetDef } from "./manifest";
 import { loadImageAsTransparent } from "./chromakey";
 import { TILE_H } from "./iso";
 
 export interface LoadedAsset {
   def: AssetDef;
   texture: Texture;
-  variantTextures: Partial<Record<RoadSide, Texture>>;
+  // Keyed by sorted-side list (e.g. "sw", "se_sw"). World looks up by exact
+  // key and falls back to single-side priority.
+  variantTextures: Record<string, Texture>;
 }
 
 async function loadOne(file: string, def: AssetDef): Promise<Texture> {
@@ -21,14 +23,14 @@ export async function loadAssets(): Promise<Map<string, LoadedAsset>> {
   const entries = await Promise.all(
     MANIFEST.map(async (def) => {
       const texture = await loadOne(def.file, def);
-      const variantTextures: Partial<Record<RoadSide, Texture>> = {};
+      const variantTextures: Record<string, Texture> = {};
       if (def.variants) {
-        const sides = Object.keys(def.variants) as RoadSide[];
+        const keys = Object.keys(def.variants);
         await Promise.all(
-          sides.map(async (side) => {
-            const file = def.variants![side];
+          keys.map(async (key) => {
+            const file = def.variants![key];
             if (!file) return;
-            variantTextures[side] = await loadOne(file, def);
+            variantTextures[key] = await loadOne(file, def);
           }),
         );
       }

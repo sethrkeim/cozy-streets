@@ -15,9 +15,13 @@ export interface AssetDef {
   // Ground tiles flagged as roads satisfy the "buildings must be adjacent to
   // a road" rule. Other ground types (future grass/water/etc.) won't.
   isRoad?: boolean;
-  // Optional texture variants keyed by which side has an adjacent road.
-  // When present, the placed building swaps to the matching variant.
-  variants?: Partial<Record<RoadSide, string>>;
+  // Optional texture variants keyed by which side(s) have adjacent roads.
+  // Keys are sorted-alphabetical side lists joined by "_":
+  //   single sides:  "sw" | "se" | "ne" | "nw"
+  //   adjacent pairs: "se_sw" | "ne_se" | "ne_nw" | "nw_sw"
+  // The placed building swaps to the best matching variant at runtime, with
+  // fallback to single-side priority if no exact key matches.
+  variants?: Record<string, string>;
 }
 
 export const MANIFEST: AssetDef[] = [
@@ -45,11 +49,12 @@ export const MANIFEST: AssetDef[] = [
     footprint: { w: 2, h: 2 },
     layer: "structure",
     category: "Buildings",
+    // Facade band only renders on the visible iso walls (SW, SE). A road
+    // on NE or NW alone falls back to the base texture.
     variants: {
-      sw: "/assets/placeholder/apartment_sw_road.png",
-      se: "/assets/placeholder/apartment_se_road.png",
-      ne: "/assets/placeholder/apartment_ne_road.png",
-      nw: "/assets/placeholder/apartment_nw_road.png",
+      sw: "/assets/placeholder/apartment_sw.png",
+      se: "/assets/placeholder/apartment_se.png",
+      se_sw: "/assets/placeholder/apartment_se_sw.png",
     },
   },
   {
